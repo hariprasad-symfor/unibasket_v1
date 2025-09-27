@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "257430354703",
+    "project_id": "vendor-marketplace-1634a",
+    "storage_bucket": "vendor-marketplace-1634a.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:257430354703:android:b0dd85aea38703af841c7a",
+        "android_client_info": {
+          "package_name": "com.example.milkman"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCf62f8PpN8wBSVyZNjBlEw_Vpt_M4LtHo"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
