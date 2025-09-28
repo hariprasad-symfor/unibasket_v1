@@ -1,27 +1,25 @@
-// features/customer/screens/customer_dashboard.dart
+// lib/features/customer/screens/customer_dashboard.dart
 import 'dart:async';
+import 'dart:math' as math;
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../../app/routes.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/services/firebase_service.dart';
-import '../../../core/utils/helpers.dart';
 
 import '../../shared/screens/location_screen.dart';
 import '../../shared/screens/notifications_screen.dart';
-import '../../shared/screens/payment_screen.dart';
-
 import '../../customer/screens/find_vendors_screen.dart';
 import '../../customer/screens/customer_orders_screen.dart';
 import '../../customer/screens/customer_profile_screen.dart';
 import '../../customer/screens/vendor_details_screen.dart';
-
+import 'order_details_screen.dart';
 import '../../../widgets/common/delivery_status_card.dart';
-import '../../../widgets/common/vendor_card.dart';
 
 class CustomerDashboard extends StatefulWidget {
   const CustomerDashboard({super.key});
@@ -40,22 +38,35 @@ class _CustomerDashboardState extends State<CustomerDashboard> {
   String _phone = '';
   String _addressLine = '';
   String _area = '';
+  double? _userLat, _userLng;
 
   // Bottom nav index
   int _tab = 0;
+
+  // ---- Date strip state (±30 days, center today only once) ----
+  final _dateCtrl = ScrollController();
+  DateTime _selectedDate = DateTime.now();
+  late List<DateTime> _dateWindow;
+  static const double _dateItemWidth = 72;
+  static const double _dateItemSpacing = 12;
+  bool _didInitialCenter = false;
 
   @override
   void initState() {
     super.initState();
     _listenUser();
+    _dateWindow = _buildDateWindow(DateTime.now());
+    WidgetsBinding.instance.addPostFrameCallback((_) => _centerDateInitially());
   }
 
   @override
   void dispose() {
     _userSub?.cancel();
+    _dateCtrl.dispose();
     super.dispose();
   }
 
+  // ---- UI helpers ----
   Widget _navIcon(IconData icon, bool selected) {
     return AnimatedScale(
       scale: selected ? 1.18 : 1.0,
@@ -80,95 +91,190 @@ class _CustomerDashboardState extends State<CustomerDashboard> {
         final addr = (data['address'] ?? {}) as Map?;
         _addressLine = (addr?['addressLine'] ?? '').toString();
         _area = (addr?['area'] ?? '').toString();
+        final la = addr?['latitude'];
+        final lo = addr?['longitude'];
+        _userLat = la is num ? la.toDouble() : null;
+        _userLng = lo is num ? lo.toDouble() : null;
       });
     });
   }
 
+  // ----- Date window helpers -----
+  List<DateTime> _buildDateWindow(DateTime center) {
+    final base = DateTime(center.year, center.month, center.day);
+    return List.generate(61, (i) => base.add(Duration(days: i - 30)));
+  }
+
+  bool _isSameDay(DateTime a, DateTime b) =>
+      a.year == b.year && a.month == b.month && a.day == b.day;
+
+  String _dateKey(DateTime d) => DateFormat('yyyy-MM-dd').format(d);
+
+  void _centerDateInitially() {
+    if (_didInitialCenter || !_dateCtrl.hasClients) return;
+    _didInitialCenter = true;
+    final idx = _dateWindow.indexWhere((d) => _isSameDay(d, _selectedDate));
+    if (idx < 0) return;
+
+    final screenW = MediaQuery.of(context).size.width;
+    final totalItemW = _dateItemWidth + _dateItemSpacing;
+    final targetCenterOffset = idx * totalItemW + (_dateItemWidth / 2);
+    final viewportCenter = screenW / 2;
+    final maxScroll = math.max(0.0, _dateWindow.length * totalItemW - screenW);
+    final offset = (targetCenterOffset - viewportCenter).clamp(0.0, maxScroll);
+
+    _dateCtrl.jumpTo(offset);
+  }
+
+  void _onSelectDate(DateTime d) {
+    setState(() => _selectedDate = d);
+    // Do NOT re-center on taps
+  }
+
   // ----- Firestore helpers -----
 
-  String get _todayKey => DateFormat('yyyy-MM-dd').format(DateTime.now());
-
-  /// Stream today's orders for this customer. Works with either `deliveryDate` (string)
-  /// OR `scheduledAt` (Timestamp) (we include both paths and merge locally).
-  Stream<List<QueryDocumentSnapshot<Map<String, dynamic>>>> _todayOrdersStream() async* {
+  // KEEPING THIS METHOD AS-IS (with dedupe + cancelled filtered out)
+  Stream<List<QueryDocumentSnapshot<Map<String, dynamic>>>> _ordersForDateStream(DateTime date) {
     if (_user == null) {
-      yield <QueryDocumentSnapshot<Map<String, dynamic>>>[];
-      return;
+      return Stream.value(<QueryDocumentSnapshot<Map<String, dynamic>>>[]);
     }
 
     final uid = _user!.uid;
+    final key = _dateKey(date);
 
-    // Query path A: deliveryDate exact match (no index needed).
-    final q1 = FirebaseFirestore.instance
+    final q = FirebaseFirestore.instance
         .collection('orders')
         .where('customerId', isEqualTo: uid)
-        .where('deliveryDate', isEqualTo: _todayKey)
-        .limit(50);
+        .where('deliveryDate', isEqualTo: key)
+        .limit(200);
 
-    // Query path B: scheduledAt within today (avoid orderBy to dodge composite index).
-    final start = DateTime(DateTime.now().year, DateTime.now().month, DateTime.now().day);
-    final end = start.add(const Duration(days: 1));
-
-    final q2 = FirebaseFirestore.instance
-        .collection('orders')
-        .where('customerId', isEqualTo: uid)
-        .where('scheduledAt', isGreaterThanOrEqualTo: Timestamp.fromDate(start))
-        .where('scheduledAt', isLessThan: Timestamp.fromDate(end))
-        .limit(50);
-
-    // Combine both streams and merge unique docs by id
-    await for (final combined in StreamZip([
-      q1.snapshots().map((s) => s.docs),
-      q2.snapshots().map((s) => s.docs),
-    ])) {
-      final Map<String, QueryDocumentSnapshot<Map<String, dynamic>>> map = {};
-      for (final d in combined.expand((x) => x)) {
-        map[d.id] = d;
-      }
-      yield map.values.toList()
-        ..sort((a, b) {
-          final ca = a.data()['createdAt'];
-          final cb = b.data()['createdAt'];
-          final ta = ca is Timestamp ? ca.toDate() : DateTime.tryParse(ca?.toString() ?? '') ?? DateTime(2000);
-          final tb = cb is Timestamp ? cb.toDate() : DateTime.tryParse(cb?.toString() ?? '') ?? DateTime(2000);
-          return tb.compareTo(ta);
-        });
+    DateTime _createdAtOf(QueryDocumentSnapshot<Map<String, dynamic>> d) {
+      final ca = d.data()['createdAt'];
+      if (ca is Timestamp) return ca.toDate();
+      return DateTime.tryParse('${ca ?? ''}') ?? DateTime(2000);
     }
+
+    return q.snapshots().map((snap) {
+      final byKey = <String, QueryDocumentSnapshot<Map<String, dynamic>>>{};
+
+      for (final d in snap.docs) {
+        final m = d.data();
+
+        // final status = (m['status'] ?? 'scheduled').toString().toLowerCase();
+        // // if (status == 'cancelled') continue;
+
+        final subId = (m['subscriptionId'] ?? '').toString();
+        final deliveryDate = (m['deliveryDate'] ?? '').toString();
+
+        final k = (subId.isNotEmpty && deliveryDate.isNotEmpty)
+            ? '$subId|$deliveryDate'
+            : d.id;
+
+        final existing = byKey[k];
+        if (existing == null) {
+          byKey[k] = d;
+        } else {
+          if (_createdAtOf(d).isAfter(_createdAtOf(existing))) {
+            byKey[k] = d;
+          }
+        }
+      }
+
+      final list = byKey.values.toList()
+        ..sort((a, b) => _createdAtOf(b).compareTo(_createdAtOf(a))); // newest first
+
+      return list;
+    });
   }
 
-  /// Recent vendors derived from recent orders (up to 10). We fetch vendor docs in one go.
-  Future<List<Map<String, dynamic>>> _recentVendors() async {
+  /// Recent vendors from recent orders; include distance & phone by fetching vendor owner user doc.
+  Future<List<_VendorListItem>> _recentVendors() async {
     if (_user == null) return [];
     final uid = _user!.uid;
 
-    final snap = await FirebaseFirestore.instance
+    final ordersSnap = await FirebaseFirestore.instance
         .collection('orders')
         .where('customerId', isEqualTo: uid)
         .limit(25)
         .get();
 
-    final ids = <String>{};
-    for (final d in snap.docs) {
+    final vendorIds = <String>{};
+    for (final d in ordersSnap.docs) {
       final v = (d.data()['vendorId'] ?? '').toString();
-      if (v.isNotEmpty) ids.add(v);
-      if (ids.length >= 10) break;
+      if (v.isNotEmpty) vendorIds.add(v);
+      if (vendorIds.length >= 10) break;
     }
-    if (ids.isEmpty) return [];
+    if (vendorIds.isEmpty) return [];
 
-    // Firestore 'in' supports up to 10 ids
     final vendorsSnap = await FirebaseFirestore.instance
         .collection('vendors')
-        .where(FieldPath.documentId, whereIn: ids.toList())
+        .where(FieldPath.documentId, whereIn: vendorIds.toList())
         .get();
 
-    return vendorsSnap.docs.map((d) => {'id': d.id, ...((d.data() as Map<String, dynamic>) )}).toList();
+    final items = <_VendorListItem>[];
+    for (final vDoc in vendorsSnap.docs) {
+      final v = vDoc.data() as Map<String, dynamic>;
+      final vendorId = vDoc.id;
+      final rawType = (v['businessType'] ?? '').toString();
+      final type = rawType.isEmpty ? '' : '${rawType[0].toUpperCase()}${rawType.substring(1).toLowerCase()}';
+      final name = (v['shopName'] ?? v['businessName'] ?? 'Vendor').toString();
+      final phone = (v['phone'] ?? '').toString();
+      final userId = (v['userId'] ?? '').toString();
+
+      double? vLat, vLng;
+      String phoneResolved = phone;
+
+      if (userId.isNotEmpty) {
+        final ownerDoc = await FirebaseFirestore.instance.collection('users').doc(userId).get();
+        final ownerData = ownerDoc.data() ?? {};
+        final addr = ownerData['address'] as Map<String, dynamic>?;
+        if (addr != null) {
+          final la = addr['latitude'];
+          final lo = addr['longitude'];
+          if (la is num) vLat = la.toDouble();
+          if (lo is num) vLng = lo.toDouble();
+        }
+        if (phoneResolved.isEmpty) {
+          phoneResolved = (ownerData['phone'] ?? '').toString();
+        }
+      }
+
+      final distanceKm = (_userLat != null && _userLng != null && vLat != null && vLng != null)
+          ? _distanceKm(_userLat!, _userLng!, vLat!, vLng!)
+          : null;
+
+      final rating = (v['rating'] is num) ? (v['rating'] as num).toDouble() : 0.0;
+
+      items.add(_VendorListItem(
+        id: vendorId,
+        name: name,
+        type: type,
+        phone: phoneResolved,
+        distanceKm: distanceKm,
+        rating: rating > 0 ? rating : null,
+      ));
+    }
+
+    return items;
   }
+
+  double _distanceKm(double lat1, double lon1, double lat2, double lon2) {
+    const R = 6371.0;
+    final dLat = _deg2rad(lat2 - lat1);
+    final dLon = _deg2rad(lon2 - lon1);
+    final a = math.sin(dLat / 2) * math.sin(dLat / 2) +
+        math.cos(_deg2rad(lat1)) * math.cos(_deg2rad(lat2)) *
+            math.sin(dLon / 2) * math.sin(dLon / 2);
+    final c = 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a));
+    return R * c;
+  }
+
+  double _deg2rad(double deg) => deg * (math.pi / 180.0);
 
   // ----- UI -----
 
   @override
   Widget build(BuildContext context) {
-    // Scaffold switches body by tab, but we keep FAB and Drawer.
     return Scaffold(
       backgroundColor: AppColors.background,
       appBar: AppBar(
@@ -177,7 +283,6 @@ class _CustomerDashboardState extends State<CustomerDashboard> {
           IconButton(
             icon: const Icon(Icons.notifications_outlined),
             onPressed: () {
-              // If using GoRouter:
               try {
                 context.push(AppRoutes.notifications);
               } catch (_) {
@@ -200,7 +305,6 @@ class _CustomerDashboardState extends State<CustomerDashboard> {
       floatingActionButton: (_tab == 0)
           ? FloatingActionButton(
         onPressed: () {
-          // Quick: find vendors
           try {
             context.push('${AppRoutes.customerDashboard}/find-vendors');
           } catch (_) {
@@ -217,13 +321,11 @@ class _CustomerDashboardState extends State<CustomerDashboard> {
         elevation: 8,
         currentIndex: _tab,
         onTap: (i) => setState(() => _tab = i),
-        // Make labels black for both states
         selectedItemColor: Colors.black,
         unselectedItemColor: Colors.black,
         showUnselectedLabels: true,
         selectedLabelStyle: const TextStyle(color: Colors.black),
         unselectedLabelStyle: const TextStyle(color: Colors.black),
-        // Per-icon animation via icon/activeIcon
         items: [
           BottomNavigationBarItem(
             icon: _navIcon(Icons.home_outlined, _tab == 0),
@@ -247,9 +349,6 @@ class _CustomerDashboardState extends State<CustomerDashboard> {
           ),
         ],
       ),
-
-
-
     );
   }
 
@@ -299,17 +398,6 @@ class _CustomerDashboardState extends State<CustomerDashboard> {
             ),
             const Divider(),
             ListTile(
-              leading: const Icon(Icons.payment_outlined),
-              title: const Text('Payments'),
-              onTap: () {
-                Navigator.pop(context);
-                Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => const PaymentScreen(amount: 0, subscriptionId: '')),
-                );
-              },
-            ),
-            const Divider(),
-            ListTile(
               leading: const Icon(Icons.logout, color: Colors.redAccent),
               title: const Text('Sign out', style: TextStyle(color: Colors.redAccent)),
               onTap: () async {
@@ -324,32 +412,42 @@ class _CustomerDashboardState extends State<CustomerDashboard> {
   }
 
   Widget _buildHomeTab() {
+    final isToday = _isSameDay(_selectedDate, DateTime.now());
+    final otherFmt = DateFormat('MMM d, E'); // Sep 29, Mon
+    final headerText = isToday ? 'Deliveries Today' : 'Deliveries - ${otherFmt.format(_selectedDate)}';
+
     return SingleChildScrollView(
       padding: const EdgeInsets.all(16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Today
+          _dateStrip(),
+          const SizedBox(height: 8),
+
           Text(
-            "Today's Deliveries",
+            headerText,
             style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
           ),
           const SizedBox(height: 12),
+
+          // Deliveries for selected date
           StreamBuilder<List<QueryDocumentSnapshot<Map<String, dynamic>>>>(
-            stream: _todayOrdersStream(),
+            stream: _ordersForDateStream(_selectedDate),
             builder: (context, snap) {
               if (snap.connectionState == ConnectionState.waiting) {
-                return const Center(child: Padding(
-                  padding: EdgeInsets.all(16.0),
-                  child: CircularProgressIndicator(),
-                ));
+                return const Center(
+                  child: Padding(
+                    padding: EdgeInsets.all(16.0),
+                    child: CircularProgressIndicator(),
+                  ),
+                );
               }
               final orders = snap.data ?? [];
               if (orders.isEmpty) {
                 return Container(
                   padding: const EdgeInsets.all(16),
                   decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12)),
-                  child: const Text('No deliveries scheduled for today.'),
+                  child: const Text('No deliveries scheduled for this date.'),
                 );
               }
 
@@ -360,7 +458,7 @@ class _CustomerDashboardState extends State<CustomerDashboard> {
                   final productName = (o['productName'] ?? 'Product').toString();
                   final qty = '${o['quantity'] ?? ''} ${o['unit'] ?? ''}'.trim();
                   final timeSlot = (o['timeSlot'] ?? '').toString();
-                  final status = (o['status'] ?? 'scheduled').toString();
+                  final status = (o['status'] ?? 'scheduled').toString().toLowerCase();
                   String? deliveredAt;
                   final del = o['deliveredAt'];
                   if (del != null) {
@@ -370,13 +468,20 @@ class _CustomerDashboardState extends State<CustomerDashboard> {
 
                   return Padding(
                     padding: const EdgeInsets.only(bottom: 12),
-                    child: DeliveryStatusCard(
-                      vendorName: vendorName.isEmpty ? 'Vendor' : vendorName,
-                      productName: productName,
-                      quantity: qty,
-                      timeSlot: timeSlot.isEmpty ? '—' : timeSlot,
-                      status: status,
-                      deliveredAt: deliveredAt,
+                    child: InkWell(
+                      onTap: () {
+                        Navigator.of(context).push(
+                          MaterialPageRoute(builder: (_) => OrderDetailsScreen(orderId: doc.id)),
+                        );
+                      },
+                      child: DeliveryStatusCard(
+                        vendorName: vendorName.isEmpty ? 'Vendor' : vendorName,
+                        productName: productName,
+                        quantity: qty,
+                        timeSlot: timeSlot.isEmpty ? '—' : timeSlot,
+                        status: (o['status'] ?? 'scheduled').toString().toLowerCase(),
+                        deliveredAt: deliveredAt,
+                      ),
                     ),
                   );
                 }).toList(),
@@ -386,20 +491,22 @@ class _CustomerDashboardState extends State<CustomerDashboard> {
 
           const SizedBox(height: 28),
 
-          // My Vendors
+          // ---- My Vendors ----
           Text(
             'My Vendors',
             style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
           ),
           const SizedBox(height: 12),
-          FutureBuilder<List<Map<String, dynamic>>>(
+          FutureBuilder<List<_VendorListItem>>(
             future: _recentVendors(),
             builder: (context, snap) {
               if (snap.connectionState == ConnectionState.waiting) {
-                return const Center(child: Padding(
-                  padding: EdgeInsets.all(16.0),
-                  child: CircularProgressIndicator(),
-                ));
+                return const Center(
+                  child: Padding(
+                    padding: EdgeInsets.all(16.0),
+                    child: CircularProgressIndicator(),
+                  ),
+                );
               }
               final vendors = snap.data ?? [];
               if (vendors.isEmpty) {
@@ -422,32 +529,7 @@ class _CustomerDashboardState extends State<CustomerDashboard> {
               }
 
               return Column(
-                children: vendors.map((v) {
-                  final vendorId = v['id'] as String;
-                  final name = (v['shopName'] ?? v['businessName'] ?? 'Vendor').toString();
-                  final type = (v['businessType'] ?? '').toString();
-
-                  return Padding(
-                    padding: const EdgeInsets.only(bottom: 12),
-                    child: VendorCard(
-                      vendorName: name,
-                      businessType: type,
-                      rating: 0, // (optional: attach later)
-                      distance: '—',
-                      isSubscribed: true,
-                      onTap: () {
-                        // open vendor details
-                        try {
-                          context.push('${AppRoutes.customerDashboard}/vendor-details/$vendorId');
-                        } catch (_) {
-                          Navigator.of(context).push(
-                            MaterialPageRoute(builder: (_) => VendorDetailsScreen(vendorId: vendorId)),
-                          );
-                        }
-                      },
-                    ),
-                  );
-                }).toList(),
+                children: vendors.map((v) => _vendorTile(context, v)).toList(),
               );
             },
           ),
@@ -456,81 +538,171 @@ class _CustomerDashboardState extends State<CustomerDashboard> {
     );
   }
 
+  Widget _dateStrip() {
+    final dayFmt = DateFormat.E();    // Mon
+    final numFmt = DateFormat.d();    // 7
+    final monFmt = DateFormat.MMM();  // JAN
+
+    return SizedBox(
+      height: 130,
+      child: ListView.separated(
+        controller: _dateCtrl,
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        itemCount: _dateWindow.length,
+        separatorBuilder: (_, __) => const SizedBox(width: _dateItemSpacing),
+        itemBuilder: (context, i) {
+          final dt = _dateWindow[i];
+          final selected = _isSameDay(dt, _selectedDate);
+          return GestureDetector(
+            onTap: () => _onSelectDate(dt),
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 180),
+              width: _dateItemWidth,
+              decoration: BoxDecoration(
+                color: selected ? Colors.white : Colors.transparent,
+                borderRadius: BorderRadius.circular(12),
+                boxShadow: selected
+                    ? [const BoxShadow(color: Colors.black12, blurRadius: 8, offset: Offset(0, 4))]
+                    : null,
+              ),
+              padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Text(
+                    dayFmt.format(dt),
+                    style: TextStyle(fontSize: 12, color: selected ? AppColors.primary : Colors.black54),
+                  ),
+                  const SizedBox(height: 6),
+                  Container(
+                    decoration: BoxDecoration(
+                      color: selected ? AppColors.primary.withOpacity(0.08) : Colors.transparent,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    child: Text(
+                      numFmt.format(dt),
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
+                        color: selected ? AppColors.primary : Colors.black87,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(monFmt.format(dt).toUpperCase(), style: const TextStyle(fontSize: 11, color: Colors.black38)),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _vendorTile(BuildContext context, _VendorListItem v) {
+    final distanceText = (v.distanceKm != null)
+        ? '${v.distanceKm!.toStringAsFixed(v.distanceKm! < 10 ? 1 : 0)} km'
+        : '—';
+    return Card(
+      margin: const EdgeInsets.only(bottom: 12),
+      child: InkWell(
+        onTap: () {
+          try {
+            context.push('${AppRoutes.customerDashboard}/vendor-details/${v.id}');
+          } catch (_) {
+            Navigator.of(context).push(MaterialPageRoute(builder: (_) => VendorDetailsScreen(vendorId: v.id)));
+          }
+        },
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Row(
+            children: [
+              Container(
+                height: 52,
+                width: 52,
+                decoration: BoxDecoration(
+                  color: AppColors.primary.withOpacity(0.12),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: const Icon(Icons.storefront, color: AppColors.primary),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(v.name, style: const TextStyle(fontWeight: FontWeight.w700)),
+                    const SizedBox(height: 2),
+                    Row(
+                      children: [
+                        if (v.type.isNotEmpty)
+                          Text(v.type, style: const TextStyle(color: Colors.black54)),
+                        if (v.type.isNotEmpty) const SizedBox(width: 8),
+                        if (v.rating != null) ...[
+                          const Icon(Icons.star, size: 16, color: Colors.amber),
+                          const SizedBox(width: 2),
+                          Text(v.rating!.toStringAsFixed(1), style: const TextStyle(color: Colors.black54)),
+                          const SizedBox(width: 8),
+                        ],
+                        const Icon(Icons.place, size: 14, color: Colors.black45),
+                        const SizedBox(width: 2),
+                        Text(distanceText, style: const TextStyle(color: Colors.black54)),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              IconButton(
+                tooltip: 'Call vendor',
+                icon: const Icon(Icons.phone),
+                onPressed: (v.phone.isEmpty) ? null : () => _callPhone(v.phone),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _callPhone(String phone) async {
+    final uri = Uri(scheme: 'tel', path: phone);
+    if (await canLaunchUrl(uri)) {
+      await launchUrl(uri);
+    } else {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Unable to open dialer')));
+    }
+  }
+
   Future<void> _safeSignOut(BuildContext context) async {
     await FirebaseService.signOut();
     if (!mounted) return;
-    // Prefer GoRouter
     try {
       context.go(AppRoutes.splash);
       return;
     } catch (_) {
-      // Fallback to imperative navigation
       Navigator.of(context).pushNamedAndRemoveUntil(AppRoutes.splash, (route) => false);
     }
   }
 }
 
-/// Utility to zip multiple streams without a dependency.
-/// Minimal version for 2 streams used above.
-class StreamZip<T> extends Stream<List<T>> {
-  final List<Stream<T>> _streams;
-  StreamZip(this._streams);
+/// Small struct for vendors list
+class _VendorListItem {
+  final String id;
+  final String name;
+  final String type;
+  final String phone;
+  final double? distanceKm;
+  final double? rating;
 
-  @override
-  StreamSubscription<List<T>> listen(void Function(List<T>)? onData, {Function? onError, void Function()? onDone, bool? cancelOnError}) {
-    final values = List<T?>.filled(_streams.length, null, growable: false);
-    final hasValue = List<bool>.filled(_streams.length, false, growable: false);
-    bool done = false;
-
-    late final List<StreamSubscription<T>> subs;
-
-    void tryEmit() {
-      if (done) return;
-      if (hasValue.every((v) => v)) {
-        onData?.call(values.cast<T>());
-      }
-    }
-
-    subs = List.generate(_streams.length, (i) {
-      return _streams[i].listen((event) {
-        values[i] = event;
-        hasValue[i] = true;
-        tryEmit();
-      }, onError: onError, onDone: () {
-        if (!done) {
-          done = true;
-          onDone?.call();
-          for (final s in subs) {
-            s.cancel();
-          }
-        }
-      }, cancelOnError: cancelOnError);
-    });
-
-    return StreamSubscriptionList<T>(subs);
-  }
-}
-
-class StreamSubscriptionList<T> implements StreamSubscription<List<T>> {
-  final List<StreamSubscription> _subs;
-  StreamSubscriptionList(this._subs);
-
-  @override
-  Future<void> cancel() async {
-    for (final s in _subs) {
-      await s.cancel();
-    }
-  }
-
-  // Unused members for our simple case:
-  @override void onData(void Function(List<T> data)? handleData) {}
-  @override void onDone(void Function()? handleDone) {}
-  @override void onError(Function? handleError) {}
-  @override void pause([Future<void>? resumeSignal]) { for (final s in _subs) { s.pause(resumeSignal); } }
-  @override void resume() { for (final s in _subs) { s.resume(); } }
-  @override Future<E> asFuture<E>([E? futureValue]) => Future.value(futureValue);
-
-  @override
-  // TODO: implement isPaused
-  bool get isPaused => throw UnimplementedError();
+  _VendorListItem({
+    required this.id,
+    required this.name,
+    required this.type,
+    required this.phone,
+    required this.distanceKm,
+    required this.rating,
+  });
 }

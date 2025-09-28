@@ -89,20 +89,16 @@ class DeliveryStatusCard extends StatelessWidget {
         textColor = Colors.white;
         displayText = 'Delivered';
         break;
-      case 'out_for_delivery':
-        backgroundColor = AppColors.info;
-        textColor = Colors.white;
-        displayText = 'Out for Delivery';
-        break;
+
       case 'scheduled':
         backgroundColor = AppColors.scheduled;
         textColor = Colors.white;
         displayText = 'Scheduled';
         break;
-      case 'missed':
-        backgroundColor = AppColors.missed;
+      case 'cancelled':
+        backgroundColor = AppColors.cancelled;
         textColor = Colors.white;
-        displayText = 'Missed';
+        displayText = 'Cancelled';
         break;
       default:
         backgroundColor = AppColors.textHint;

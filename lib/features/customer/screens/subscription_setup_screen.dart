@@ -7,11 +7,11 @@ import 'package:flutter/material.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../widgets/common/custom_button.dart';
 
-/// --- Tiny helper (use your global Helpers if you prefer) ---
+/// Currency helper (use your global Helpers if available)
 String _fmtCurrency(num v) =>
     '₹${v.toStringAsFixed(v.truncateToDouble() == v ? 0 : 2)}';
 
-/// ---- Lightweight “refs” so this screen can take real models OR plain maps ----
+/// ---------- Lightweight adapters so this screen accepts real models OR plain maps ----------
 class VendorRef {
   final String id;
   final String name; // shopName / businessName
@@ -37,7 +37,6 @@ class VendorRef {
 
       final raw = any['deliverySlots'];
       if (raw is List) {
-        // expected from registration: [{label,start,end}, ...]
         for (final e in raw) {
           if (e is Map) {
             slots.add({
@@ -48,7 +47,7 @@ class VendorRef {
           }
         }
       } else if (raw is Map) {
-        // compat for {morning:{enabled,startTime,endTime}, ...}
+        // compat for {morning:{enabled,startTime,endTime}, evening:{...}}
         raw.forEach((key, v) {
           if (v is Map &&
               (v['enabled'] == true || (v['enabled']?.toString() == 'true'))) {
@@ -61,7 +60,7 @@ class VendorRef {
         });
       }
     } else {
-      // Try your VendorModel getters
+      // Try your VendorModel getters safely
       try {
         id = (any.id ?? '').toString();
         name = (any.shopName ?? any.businessName ?? 'Vendor').toString();
@@ -137,9 +136,8 @@ class ProductRef {
             ? (any['pricePerUnit'] as num).toDouble()
             : (any['price'] is num)
             ? (any['price'] as num).toDouble()
-            : double.tryParse(any['pricePerUnit']?.toString() ??
-            any['price']?.toString() ??
-            '0') ??
+            : double.tryParse(
+            any['pricePerUnit']?.toString() ?? any['price']?.toString() ?? '0') ??
             0,
         unit: (any['unit'] ?? '').toString(),
       );
@@ -148,23 +146,16 @@ class ProductRef {
       return ProductRef(
         id: (any.id ?? '').toString(),
         name: (any.name ?? '').toString(),
-        pricePerUnit:
-        ((any.pricePerUnit ?? any.price) as num?)?.toDouble() ?? 0,
+        pricePerUnit: ((any.pricePerUnit ?? any.price) as num?)?.toDouble() ?? 0,
         unit: (any.unit ?? '').toString(),
       );
     } catch (_) {
       return ProductRef(id: '', name: 'Product', pricePerUnit: 0, unit: '');
     }
   }
-
-  factory ProductRef.mock() => ProductRef(
-    id: 'product_mock_001',
-    name: 'Fresh Cow Milk',
-    pricePerUnit: 60.0,
-    unit: 'L',
-  );
 }
 
+/// ---------- Screen ----------
 class SubscriptionSetupScreen extends StatefulWidget {
   final dynamic vendor;  // Accept VendorModel or Map
   final dynamic product; // Accept ProductModel or Map
@@ -205,16 +196,17 @@ class _SubscriptionSetupScreenState extends State<SubscriptionSetupScreen> {
     _product = ProductRef.fromAny(widget.product);
   }
 
-  // ---- Firestore: create subscription & first order ----
-  Future<void> _createSubscriptionAndFirstOrder() async {
+  // ---------- Firestore: create subscription + today's order + seed 30 days ----------
+  Future<void> _createSubscriptionAndOrders() async {
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('Please login first')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please login first')),
+      );
       return;
     }
 
-    // Pull fresh user profile to embed customerName (and optional phone/address)
+    // Pull user profile to embed name/phone/address
     final userDoc =
     await FirebaseFirestore.instance.collection('users').doc(user.uid).get();
     final userData = userDoc.data() ?? {};
@@ -229,7 +221,8 @@ class _SubscriptionSetupScreenState extends State<SubscriptionSetupScreen> {
 
     if (selectedDays.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Select at least one delivery day')));
+        const SnackBar(content: Text('Select at least one delivery day')),
+      );
       return;
     }
 
@@ -240,7 +233,7 @@ class _SubscriptionSetupScreenState extends State<SubscriptionSetupScreen> {
 
     final totalPerDelivery = _quantity * _product.pricePerUnit;
 
-    // 1) create subscription doc
+    // Create subscription
     final subRef = FirebaseFirestore.instance.collection('subscriptions').doc();
     final now = DateTime.now();
 
@@ -250,9 +243,9 @@ class _SubscriptionSetupScreenState extends State<SubscriptionSetupScreen> {
       'createdAt': Timestamp.fromDate(now),
       'updatedAt': Timestamp.fromDate(now),
 
-      // link fields
+      // links
       'customerId': user.uid,
-      'customerName': customerName, // <-- denormalized for faster lists
+      'customerName': customerName,
       'customerPhone': customerPhone,
       'vendorId': _vendor.id,
       'vendorName': _vendor.name,
@@ -265,33 +258,30 @@ class _SubscriptionSetupScreenState extends State<SubscriptionSetupScreen> {
 
       // plan
       'quantityPerDelivery': _quantity,
-      'days': selectedDays, // e.g. ["monday", "tuesday", ...]  (buyers screen reads this)
-      'timeSlot': {
-        'label': slotLabel,
-        'start': slotStart,
-        'end': slotEnd,
-      }, // (buyers screen formats this)
-
+      'days': selectedDays, // ["monday",...]
+      'timeSlot': {'label': slotLabel, 'start': slotStart, 'end': slotEnd},
       'subscriptionType': _subscriptionType, // monthly | weekly
 
-      // optional address snapshot
       if (address.isNotEmpty) 'address': address,
     };
 
-    // 2) compute first scheduled date based on chosen days
+    // First scheduled date from selection
     final nextDate = _nextOccurrenceForDays(selectedDays, from: now);
 
-    // 3) create first order (so it shows on dashboards)
+    // First order (today/next)
     final orderRef = FirebaseFirestore.instance.collection('orders').doc();
     final deliveryDateStr = _yyyyMmDd(nextDate);
+    final timeText = slotLabel.isNotEmpty
+        ? '$slotLabel ($slotStart - $slotEnd)'
+        : '$slotStart - $slotEnd';
 
-    final orderDoc = {
+    final firstOrderDoc = {
       'orderId': orderRef.id,
       'subscriptionId': subRef.id,
       'status': 'scheduled',
       'createdAt': Timestamp.fromDate(now),
 
-      // link fields (mirror for easy queries)
+      // links
       'customerId': user.uid,
       'customerName': customerName,
       'vendorId': _vendor.id,
@@ -305,35 +295,130 @@ class _SubscriptionSetupScreenState extends State<SubscriptionSetupScreen> {
       'pricePerUnit': _product.pricePerUnit,
       'totalPrice': totalPerDelivery,
 
-      // strings your dashboards already read:
-      'timeSlot': slotLabel.isNotEmpty
-          ? '$slotLabel ($slotStart - $slotEnd)'
-          : '$slotStart - $slotEnd',
-      'deliveryDate': deliveryDateStr, // string route
+      // both formats for your dashboards
+      'timeSlot': timeText,
+      'deliveryDate': deliveryDateStr,
       'scheduledAt': Timestamp.fromDate(
         DateTime(nextDate.year, nextDate.month, nextDate.day, 8),
-      ), // timestamp route
+      ),
 
-      // optional for convenience
       if (address.isNotEmpty) 'address': address,
     };
 
-    // 4) write both in a batch
+    // Write subscription & first order
     final batch = FirebaseFirestore.instance.batch();
     batch.set(subRef, subscriptionDoc);
-    batch.set(orderRef, orderDoc);
+    batch.set(orderRef, firstOrderDoc);
     await batch.commit();
+
+    // Seed next 30 days (only the selected weekdays)
+    await _seedUpcomingOrders(
+      subscriptionId: subRef.id,
+      customerId: user.uid,
+      customerName: customerName,
+      vendorId: _vendor.id,
+      vendorName: _vendor.name,
+      productId: _product.id,
+      productName: _product.name,
+      quantity: _quantity,
+      unit: _product.unit,
+      pricePerUnit: _product.pricePerUnit,
+      slot: {'label': slotLabel, 'start': slotStart, 'end': slotEnd},
+      address: address.isEmpty ? null : Map<String, dynamic>.from(address),
+      selectedDaysLower: selectedDays,
+    );
 
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text('You are now subscribed.')),
     );
-    Navigator.of(context).pop(); // back to vendor or dashboard
+    Navigator.of(context).pop(); // back to vendor/details/dashboard
+  }
+
+  // --- Seed next 30 days of orders (scheduled only) ---
+  Future<void> _seedUpcomingOrders({
+    required String subscriptionId,
+    required String customerId,
+    required String customerName,
+    required String vendorId,
+    required String vendorName,
+    required String productId,
+    required String productName,
+    required int quantity,
+    required String unit,
+    required double pricePerUnit,
+    required Map<String, String> slot,          // {label,start,end}
+    required Map<String, dynamic>? address,     // nullable
+    required List<String> selectedDaysLower,    // ["monday", ...]
+    int horizonDays = 30,
+  }) async {
+    final now = DateTime.now();
+    final start = DateTime(now.year, now.month, now.day);
+    final end = start.add(Duration(days: horizonDays));
+
+    const week = {
+      1: 'monday',
+      2: 'tuesday',
+      3: 'wednesday',
+      4: 'thursday',
+      5: 'friday',
+      6: 'saturday',
+      7: 'sunday',
+    };
+
+    final timeText = (slot['label'] ?? '').isNotEmpty
+        ? '${slot['label']} (${slot['start']} - ${slot['end']})'
+        : '${slot['start']} - ${slot['end']}';
+
+    WriteBatch? batch;
+    int created = 0;
+
+    for (DateTime d = start; !d.isAfter(end); d = d.add(const Duration(days: 1))) {
+      final wd = week[d.weekday]!;
+      if (!selectedDaysLower.contains(wd)) continue;
+
+      batch ??= FirebaseFirestore.instance.batch();
+
+      final oid = FirebaseFirestore.instance.collection('orders').doc();
+      final deliveryDateStr = _yyyyMmDd(d);
+      final dailyTotal = quantity * pricePerUnit;
+
+      batch.set(oid, {
+        'orderId': oid.id,
+        'subscriptionId': subscriptionId,
+        'customerId': customerId,
+        'customerName': customerName,
+        'vendorId': vendorId,
+        'vendorName': vendorName,
+        'productId': productId,
+        'productName': productName,
+        'quantity': quantity,
+        'unit': unit,
+        'pricePerUnit': pricePerUnit,
+        'totalPrice': dailyTotal,
+        'timeSlot': timeText,
+        'deliveryDate': deliveryDateStr,
+        'scheduledAt': Timestamp.fromDate(DateTime(d.year, d.month, d.day, 8)),
+        'status': 'scheduled',
+        'createdAt': FieldValue.serverTimestamp(),
+        'updatedAt': FieldValue.serverTimestamp(),
+        if (address != null && address.isNotEmpty) 'address': address,
+      });
+
+      created++;
+      if (created % 400 == 0) {
+        await batch.commit();
+        batch = null;
+      }
+    }
+
+    if (batch != null) {
+      await batch.commit();
+    }
   }
 
   // Returns next date (>= today) that matches any of selected weekdays.
   DateTime _nextOccurrenceForDays(List<String> days, {required DateTime from}) {
-    // Map weekday ints (Mon=1..Sun=7) to lowercase names
     const byIndex = {
       1: 'monday',
       2: 'tuesday',
@@ -358,7 +443,7 @@ class _SubscriptionSetupScreenState extends State<SubscriptionSetupScreen> {
 
   int _selectedDaysCount() => _selectedDays.values.where((v) => v).length;
 
-  // ---- UI ----
+  // ---------- UI ----------
   @override
   Widget build(BuildContext context) {
     final slot = _vendor.deliverySlots[_selectedSlotIndex];
@@ -388,7 +473,7 @@ class _SubscriptionSetupScreenState extends State<SubscriptionSetupScreen> {
             const SizedBox(height: 24),
             CustomButton(
               text: 'Subscribe Now',
-              onPressed: _createSubscriptionAndFirstOrder,
+              onPressed: _createSubscriptionAndOrders,
             ),
             const SizedBox(height: 8),
           ],

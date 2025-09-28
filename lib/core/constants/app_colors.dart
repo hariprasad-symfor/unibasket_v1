@@ -30,5 +30,5 @@ class AppColors {
   static const Color scheduled = Color(0xFF9E9E9E);
   static const Color outForDelivery = Color(0xFF2196F3);
   static const Color delivered = Color(0xFF4CAF50);
-  static const Color missed = Color(0xFFFF5722);
+  static const Color cancelled = Color(0xFFC9603F);
 }
