@@ -1,0 +1,326 @@
+{
+  "brands": [
+    {
+      "brand": "Heritage Foods",
+      "logo_url": "https://etimg.etb2bimg.com/photo/58516625.cms",
+      "products": [
+        {
+          "name": "Full Cream Milk",
+          "quantities": ["500ml", "1L", "6L"]
+        },
+        {
+          "name": "Toned Milk",
+          "quantities": ["200ml", "500ml", "1L", "6L"]
+        },
+        {
+          "name": "Standard Milk",
+          "quantities": ["200ml", "500ml", "1L"]
+        },
+        {
+          "name": "Cow Milk",
+          "quantities": ["500ml", "1L"]
+        },
+        {
+          "name": "Slim Milk",
+          "quantities": ["500ml"]
+        },
+        {
+          "name": "UHT Milk",
+          "quantities": ["200ml", "500ml", "1L"]
+        },
+        {
+          "name": "Flavoured Milk",
+          "quantities": ["180ml", "200ml"]
+        }
+      ]
+    },
+    {
+      "brand": "Vijaya Dairy",
+      "logo_url": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcT3IS9rw2U40XBjPm6vXawk7doNOTEv6bM6DA&s",
+      "products": [
+        {
+          "name": "Standard Milk",
+          "quantities": ["500ml", "1L", "6L"]
+        },
+        {
+          "name": "Toned Milk",
+          "quantities": ["500ml", "1L", "6L"]
+        },
+        {
+          "name": "Double Toned Milk",
+          "quantities": ["500ml", "1L"]
+        },
+        {
+          "name": "Full Cream Milk",
+          "quantities": ["500ml", "1L"]
+        },
+        {
+          "name": "Flavoured Milk",
+          "quantities": ["200ml"]
+        },
+        {
+          "name": "Cow Milk",
+          "quantities": ["500ml", "1L"]
+        },
+        {
+          "name": "UHT Milk",
+          "quantities": ["200ml", "500ml", "1L"]
+        }
+      ]
+    },
+    {
+      "brand": "Dodla Dairy",
+      "logo_url": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcQPC1C8KQPxJQOoE-AzTM3E7yEFEIHoqZJybw&s",
+      "products": [
+        {
+          "name": "Full Cream Milk",
+          "quantities": ["500ml", "1L"]
+        },
+        {
+          "name": "Toned Milk",
+          "quantities": ["200ml", "500ml", "1L"]
+        },
+        {
+          "name": "Standard Milk",
+          "quantities": ["200ml", "500ml", "1L"]
+        },
+        {
+          "name": "Cow Milk",
+          "quantities": ["500ml", "1L"]
+        },
+        {
+          "name": "Double Toned Milk",
+          "quantities": ["200ml", "500ml", "1L"]
+        },
+        {
+          "name": "UHT Milk",
+          "quantities": ["200ml", "500ml", "1L"]
+        }
+      ]
+    },
+    {
+      "brand": "Tirumala Milk",
+      "logo_url": "https://www.tirumalamilk.com/images/logo.png",
+      "products": [
+        {
+          "name": "Standard Milk",
+          "quantities": ["200ml", "500ml", "1L"]
+        },
+        {
+          "name": "Full Cream Milk",
+          "quantities": ["500ml", "1L"]
+        },
+        {
+          "name": "Toned Milk",
+          "quantities": ["200ml", "500ml", "1L"]
+        },
+        {
+          "name": "Double Toned Milk",
+          "quantities": ["200ml", "500ml", "1L"]
+        },
+        {
+          "name": "UHT Milk",
+          "quantities": ["200ml", "500ml", "1L"]
+        }
+      ]
+    },
+    {
+      "brand": "Jersey (Godrej Jersey)",
+      "logo_url": "https://play-lh.googleusercontent.com/9Y3TBfS0UUqrJ_UO6bGjbGR6YUB6Ou-5l1t-XZUYQWcWA-K9PTHAwX8rDSd-tFyR6w=w600-h300-pc0xffffff-pd",
+      "products": [
+        {
+          "name": "Full Cream Milk",
+          "quantities": ["500ml", "1L"]
+        },
+        {
+          "name": "Toned Milk",
+          "quantities": ["200ml", "500ml", "1L"]
+        },
+        {
+          "name": "Standard Milk",
+          "quantities": ["200ml", "500ml", "1L"]
+        },
+        {
+          "name": "UHT Milk",
+          "quantities": ["200ml", "500ml", "1L"]
+        },
+        {
+          "name": "Flavoured Milk",
+          "quantities": ["180ml", "200ml"]
+        }
+      ]
+    },
+   {
+      "brand": "Gayathri Milk Dairy",
+      "logo_url": "https://gayathrimilk.com/wp-content/uploads/2019/06/Gayatri_Master_Logo_Baseline.-removebg-preview.png",
+      "products": [
+        {
+          "name": "Fresh Milk",
+          "quantities": ["500ml", "1L"]
+        },
+        {
+          "name": "Buffalo Milk",
+          "quantities": ["500ml", "1L"]
+        },
+        {
+          "name": "Cow Milk",
+          "quantities": ["500ml", "1L"]
+        }
+      ]
+    },
+    {
+      "brand": "Country Delight",
+      "logo_url": "https://play-lh.googleusercontent.com/zhnMJiB_bsyZq4csrhBMsG8n-R5fwvd0sKF_KtyT16CgtdBTb99Rh_iO-S4f96ufMw",
+      "products": [
+        {
+          "name": "Cow Milk",
+          "quantities": ["500ml", "1L"]
+        },
+        {
+          "name": "Buffalo Milk",
+          "quantities": ["500ml", "1L"]
+        },
+        {
+          "name": "Farm Fresh Milk",
+          "quantities": ["500ml", "1L"]
+        }
+      ]
+    },
+    {
+      "brand": "Sid's Farm",
+      "logo_url": "https://play-lh.googleusercontent.com/blSkdNo-H4Vv5d7Ljziu9ZSh7PA0qjFalwkoPu2fBkLw70raEA5chhpLp33JpnOfwsIe",
+      "products": [
+        {
+          "name": "Cow Milk",
+          "quantities": ["500ml", "1L"]
+        },
+        {
+          "name": "Buffalo Milk",
+          "quantities": ["500ml", "1L"]
+        },
+        {
+          "name": "A2 Milk",
+          "quantities": ["500ml", "1L"]
+        }
+      ]
+    },
+    {
+      "brand": "Amul",
+      "logo_url": "https://upload.wikimedia.org/wikipedia/commons/thumb/4/41/Amul_official_logo.svg/1200px-Amul_official_logo.svg.png",
+      "products": [
+        {
+          "name": "Gold Milk",
+          "quantities": ["500ml", "1L"]
+        },
+        {
+          "name": "Taaza Milk",
+          "quantities": ["500ml", "1L"]
+        },
+        {
+          "name": "Slim & Trim Milk",
+          "quantities": ["500ml", "1L"]
+        },
+        {
+          "name": "Fresh Milk",
+          "quantities": ["500ml", "1L"]
+        },
+        {
+          "name": "UHT Milk",
+          "quantities": ["200ml", "500ml", "1L"]
+        },
+        {
+          "name": "Flavoured Milk",
+          "quantities": ["200ml"]
+        }
+      ]
+    },
+    {
+      "brand": "Hatsun",
+      "logo_url": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcScViQRe9OCT9ltwwokRe9oYrzxy5wCHBbUfQ&s",
+      "products": [
+        {
+          "name": "Komatha Toned Milk",
+          "quantities": ["100ml", "200ml", "250ml", "500ml", "5L"]
+        },
+        {
+          "name": "Santosa Full Cream Milk",
+          "quantities": ["500ml", "1L"]
+        },
+        {
+          "name": "Hatsun Cow Milk",
+          "quantities": ["500ml", "1L"]
+        }
+      ]
+    },
+    {
+      "brand": "Arokya",
+      "logo_url": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcTmC9mphRmgtQaQaZHuDBSZtluXzxSFp8WF2A&s",
+      "products": [
+        {
+          "name": "Arokya Cow Milk",
+          "quantities": ["200ml", "500ml", "1L"]
+        },
+        {
+          "name": "Arokya Standardized Milk",
+          "quantities": ["200ml", "500ml", "1L"]
+        },
+        {
+          "name": "Arokya Full Cream Milk",
+          "quantities": ["500ml", "1L"]
+        }
+      ]
+    },
+    {
+      "brand": "Nandini",
+      "logo_url": "https://www.kmfnandini.coop/_next/static/media/logo.00aae0f8.png",
+      "products": [
+        {
+          "name": "Full Cream Milk",
+          "quantities": ["500ml", "1L"]
+        },
+        {
+          "name": "Toned Milk",
+          "quantities": ["200ml", "250ml", "500ml", "1L", "6L"]
+        },
+        {
+          "name": "Double Toned Milk",
+          "quantities": ["250ml", "500ml", "1L"]
+        },
+        {
+          "name": "Special Toned Milk",
+          "quantities": ["200ml", "500ml", "1L"]
+        },
+        {
+          "name": "Homogenized Toned Milk",
+          "quantities": ["200ml", "500ml", "1L"]
+        },
+        {
+          "name": "Goodlife UHT Milk",
+          "quantities": ["200ml", "500ml", "1L"]
+        }
+      ]
+    },
+    {
+      "brand": "Sangam",
+      "logo_url": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcTB7CdTkgLd_Wo12EN0vD8mISXtyRRx_GL52g&s",
+      "products": [
+        {
+          "name": "Toned Milk",
+          "quantities": ["500ml"]
+        },
+        {
+          "name": "Cow Milk - Tetra Pack",
+          "quantities": ["180ml"]
+        },
+        {
+          "name": "Full Cream Milk",
+          "quantities": ["500ml"]
+        },
+        {
+          "name": "Premium Milk",
+          "quantities": ["500ml"]
+        }
+      ]
+    }
+  ]
+}
