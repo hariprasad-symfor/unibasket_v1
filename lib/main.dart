@@ -11,6 +11,7 @@ import 'package:timezone/data/latest.dart' as tz;
 import 'providers/auth_provider.dart';
 import 'providers/vendor_provider.dart';
 import 'providers/customer_provider.dart';
+import 'package:flutter_dotenv/flutter_dotenv.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -21,6 +22,8 @@ void main() async {
 
   // Initialize Services
   //await NotificationService.initialize();
+
+  await dotenv.load(fileName: ".env");
 
   runApp(const MyApp());
 }

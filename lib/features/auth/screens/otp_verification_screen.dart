@@ -1,10 +1,15 @@
 // lib/features/auth/screens/otp_verification_screen.dart
 import 'dart:async';
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:go_router/go_router.dart';
+
+// MSG91 SDK package - ensure this is in pubspec.yaml
+import 'package:sendotp_flutter_sdk/sendotp_flutter_sdk.dart';
 
 import '../../../core/constants/app_colors.dart';
 import '../../../widgets/common/custom_button.dart';
@@ -14,7 +19,7 @@ import '../../../app/routes.dart';
 
 class OtpVerificationScreen extends StatefulWidget {
   final String phoneNumber;
-  final String verificationId;
+  final String verificationId; // MSG91 reqId/requestId passed from login screen
   final bool isVendor;
 
   const OtpVerificationScreen({
@@ -41,6 +46,9 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen>
 
   late final AnimationController _shakeCtrl;
   late final Animation<double> _shakeAnim;
+
+  // Optional backend endpoint to trigger resend server-side (NOT used now).
+  static const String? _resendEndpoint = null;
 
   @override
   void initState() {
@@ -89,6 +97,8 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen>
     });
   }
 
+  // ------------------ UI ------------------
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -136,7 +146,8 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen>
                   child: child,
                 ),
                 child: Container(
-                  padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 12),
+                  padding:
+                  const EdgeInsets.symmetric(vertical: 16, horizontal: 12),
                   decoration: BoxDecoration(
                     color: Colors.white,
                     borderRadius: BorderRadius.circular(14),
@@ -192,13 +203,11 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen>
   }
 
   Widget _otpBox(int index) {
-    // Use RawKeyboardListener with RawKeyDownEvent to capture backspace reliably.
     return RawKeyboardListener(
       focusNode: FocusNode(skipTraversal: true),
       onKey: (RawKeyEvent ev) {
         if (ev is! RawKeyDownEvent) return;
         if (ev.logicalKey == LogicalKeyboardKey.backspace) {
-          // If current has a digit -> clear it and move to previous (requested behavior)
           if (_otpControllers[index].text.isNotEmpty) {
             _otpControllers[index].clear();
             if (index > 0) {
@@ -208,7 +217,6 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen>
               );
             }
           } else {
-            // If empty, just move to previous
             if (index > 0) {
               _focusNodes[index - 1].requestFocus();
               _otpControllers[index - 1].selection = TextSelection.collapsed(
@@ -225,7 +233,8 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen>
           focusNode: _focusNodes[index],
           textAlign: TextAlign.center,
           keyboardType: TextInputType.number,
-          maxLength: 1,
+          // allow up to 6 so paste works; we'll distribute manually
+          maxLength: 6,
           showCursor: true,
           style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
           decoration: InputDecoration(
@@ -255,6 +264,8 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen>
     );
   }
 
+  // ------------------ Input helpers ------------------
+
   // Handle paste of full code (from any box)
   void _distributeIfPasted(int startIndex) {
     final text = _otpControllers[startIndex].text;
@@ -262,14 +273,18 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen>
     final digits = text.replaceAll(RegExp(r'\D'), '');
     if (digits.isEmpty) return;
 
-    int di = 0;
-    for (int i = startIndex; i < 6 && di < digits.length; i++, di++) {
-      _otpControllers[i].text = digits[di];
+    // Clear all first
+    for (final c in _otpControllers) {
+      c.clear();
     }
-    for (int i = startIndex - 1; i >= 0 && di < digits.length; i--, di++) {
+
+    // Fill boxes from 0..5
+    int di = 0;
+    for (int i = 0; i < 6 && di < digits.length; i++, di++) {
       _otpControllers[i].text = digits[di];
     }
 
+    // Move focus to last filled or first empty
     for (int i = 0; i < 6; i++) {
       if (_otpControllers[i].text.isEmpty) {
         _focusNodes[i].requestFocus();
@@ -282,6 +297,7 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen>
   }
 
   void _onOtpChanged(String value, int index) {
+    // If user pasted multiple characters into one box, distribute across all boxes
     if (value.length > 1) {
       _distributeIfPasted(index);
       return;
@@ -293,8 +309,6 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen>
       } else {
         _tryAutoVerifyIfComplete();
       }
-    } else {
-      // If cleared programmatically, we don't move focus here
     }
   }
 
@@ -305,7 +319,7 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen>
     }
   }
 
-  // -------------------- FLOW / LOGIC (unchanged) --------------------
+  // ------------------ Firestore helper (unchanged) ------------------
 
   Future<bool> _getOrCreateUserRecordWithRetry({
     required String uid,
@@ -361,6 +375,38 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen>
     );
   }
 
+  // ------------------ MSG91 verification flow + Firebase Auth ------------------
+
+  /// Normalizes dynamic responses from the MSG91 SDK into a Map (if possible).
+  Map<String, dynamic>? _normalizeDynamicResponse(dynamic resp) {
+    if (resp == null) return null;
+    if (resp is Map<String, dynamic>) return resp;
+    if (resp is Map) {
+      return Map<String, dynamic>.from(resp);
+    }
+    if (resp is String) {
+      try {
+        final parsed = jsonDecode(resp);
+        if (parsed is Map<String, dynamic>) return parsed;
+        if (parsed is Map) return Map<String, dynamic>.from(parsed);
+        return null;
+      } catch (_) {
+        return null;
+      }
+    }
+    try {
+      final parsed = jsonDecode(resp.toString());
+      if (parsed is Map<String, dynamic>) return parsed;
+      if (parsed is Map) return Map<String, dynamic>.from(parsed);
+    } catch (_) {}
+    return null;
+  }
+
+  /// Flow:
+  /// 1. Verify OTP with MSG91.
+  /// 2. If no explicit "fail/invalid/expired" from MSG91, treat as success.
+  /// 3. Sign in to Firebase Auth (anonymous if not already signed in).
+  /// 4. Run existing Firestore user creation + navigation.
   Future<void> _verifyOtp({bool auto = false}) async {
     final otp = _otpControllers.map((c) => c.text).join();
     if (otp.length != 6) {
@@ -371,18 +417,73 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen>
     }
 
     if (_isLoading) return;
-
     setState(() => _isLoading = true);
 
     try {
-      final userCred =
-      await FirebaseService.verifyOTP(_currentVerificationId, otp);
-      final user = userCred.user;
+      // 1) Verify with MSG91 SDK
+      final payload = {
+        'reqId': _currentVerificationId,
+        'otp': otp,
+      };
+
+      dynamic rawResp;
+      try {
+        rawResp = await OTPWidget.verifyOTP(payload);
+      } catch (e) {
+        throw Exception('OTP verification failed: $e');
+      }
+
+      debugPrint(
+          'MSG91 verifyOTP rawResp runtimeType=${rawResp.runtimeType} value=$rawResp');
+
+      final data = _normalizeDynamicResponse(rawResp);
+
+      bool hasExplicitFailure = false;
+      String failureReason = '';
+
+      if (data != null) {
+        final status = (data['status'] ?? '').toString().toLowerCase();
+        final msg = (data['message'] ?? '').toString().toLowerCase();
+        final err = (data['error'] ?? '').toString().toLowerCase();
+
+        if (status.contains('fail') ||
+            status == 'error' ||
+            msg.contains('invalid') ||
+            msg.contains('expired') ||
+            msg.contains('wrong') ||
+            err.isNotEmpty) {
+          hasExplicitFailure = true;
+          failureReason =
+              data['message']?.toString() ?? data['error']?.toString() ?? data.toString();
+        }
+      } else if (rawResp is String) {
+        final s = rawResp.toLowerCase();
+        if (s.contains('fail') ||
+            s.contains('invalid') ||
+            s.contains('expired') ||
+            s.contains('wrong')) {
+          hasExplicitFailure = true;
+          failureReason = rawResp;
+        }
+      }
+
+      if (hasExplicitFailure) {
+        throw Exception('OTP verification failed: $failureReason');
+      }
+
+      // 2) Sign in to Firebase Auth (anonymous) and continue as before
+      final auth = FirebaseAuth.instance;
+      User? user = auth.currentUser;
+
+      if (user == null) {
+        final cred = await auth.signInAnonymously();
+        user = cred.user;
+      }
 
       if (user == null) {
         setState(() => _isLoading = false);
         _playShake();
-        Helpers.showErrorSnackBar(context, 'Failed to sign in');
+        Helpers.showErrorSnackBar(context, 'Failed to sign in to Firebase');
         return;
       }
 
@@ -390,36 +491,42 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen>
         await user.getIdToken(true);
       } catch (_) {}
 
+      // 3) Firestore user creation / navigation (unchanged)
       final isNewUser = await _getOrCreateUserRecordWithRetry(
         uid: user.uid,
-        phone: user.phoneNumber ?? widget.phoneNumber,
+        phone: widget.phoneNumber,
         isVendor: widget.isVendor,
       );
 
       if (isNewUser) {
         Helpers.showSuccessSnackBar(
             context, 'OTP verified — please save your address');
+        if (!mounted) return;
         context.go(AppRoutes.location, extra: {'isVendor': widget.isVendor});
         return;
       }
 
       final doc = await FirebaseService.getUser(user.uid);
-      final data = (doc.data() as Map<String, dynamic>? ?? {});
-      final userType = (data['userType'] as String?) ?? 'customer';
+      final dataUser = (doc.data() as Map<String, dynamic>? ?? {});
+      final userType = (dataUser['userType'] as String?) ?? 'customer';
 
       if (userType == 'vendor') {
         final vDoc = await FirebaseService.getVendor(user.uid);
         final hasVendorDoc = vDoc.exists;
-        final hasAddress = data['address'] != null;
+        final hasAddress = dataUser['address'] != null;
 
         if (!hasAddress) {
+          if (!mounted) return;
           context.go(AppRoutes.location, extra: {'isVendor': true});
         } else if (!hasVendorDoc) {
+          if (!mounted) return;
           context.go(AppRoutes.vendorRegistration);
         } else {
+          if (!mounted) return;
           context.go(AppRoutes.vendorDashboard);
         }
       } else {
+        if (!mounted) return;
         context.go(AppRoutes.customerDashboard);
       }
 
@@ -431,6 +538,12 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen>
       Helpers.showErrorSnackBar(context, e.message ?? 'Verification failed');
       _clearOtp();
       _focusNodes.first.requestFocus();
+    } on Exception catch (e) {
+      setState(() => _isLoading = false);
+      _playShake();
+      Helpers.showErrorSnackBar(context, e.toString());
+      _clearOtp();
+      _focusNodes.first.requestFocus();
     } catch (e) {
       setState(() => _isLoading = false);
       _playShake();
@@ -440,6 +553,8 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen>
     }
   }
 
+  // ------------------ Resend flow ------------------
+
   Future<void> _resendOtp() async {
     setState(() {
       _canResend = false;
@@ -448,11 +563,68 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen>
     _startResendTimer();
 
     try {
-      final newVerId = await FirebaseService.sendOTP(widget.phoneNumber);
-      _currentVerificationId = newVerId;
-      Helpers.showSuccessSnackBar(context, 'OTP sent successfully');
-      _clearOtp();
-      _focusNodes.first.requestFocus();
+      // If you ever add backend resend, handle _resendEndpoint here.
+      if (_resendEndpoint != null) {
+        // Left intentionally empty for now – using MSG91 directly.
+      }
+
+      // Try MSG91 SDK retryOTP
+      final payload = {
+        'reqId': _currentVerificationId,
+        'retryChannel': 11, // SMS
+      };
+
+      dynamic rawResp;
+      try {
+        rawResp = await OTPWidget.retryOTP(payload);
+      } catch (e) {
+        debugPrint(
+            'OTPWidget.retryOTP error: $e — attempting sendOTP fallback');
+        rawResp = null;
+      }
+
+      if (rawResp == null) {
+        // fallback to initiating a fresh sendOTP (widget expects identifier without '+')
+        final identifier = widget.phoneNumber.replaceFirst('+', '');
+        dynamic sendResp;
+        try {
+          sendResp = await OTPWidget.sendOTP({'identifier': identifier});
+        } catch (e) {
+          throw Exception('Failed to resend OTP via sendOTP: $e');
+        }
+
+        final d = _normalizeDynamicResponse(sendResp);
+        String? newReqId;
+        if (d != null) {
+          newReqId = d['reqId']?.toString() ??
+              d['requestId']?.toString() ??
+              (d['data'] is Map ? (d['data']['reqId']?.toString()) : null);
+        }
+
+        if (newReqId != null && newReqId.isNotEmpty) {
+          _currentVerificationId = newReqId;
+        }
+
+        Helpers.showSuccessSnackBar(context, 'OTP sent successfully');
+        _clearOtp();
+        _focusNodes.first.requestFocus();
+        return;
+      } else {
+        final data = _normalizeDynamicResponse(rawResp);
+        if (data == null) throw Exception('Failed to parse retry response');
+
+        final newReqId = data['reqId']?.toString() ??
+            data['requestId']?.toString() ??
+            (data['data'] is Map ? (data['data']['reqId']?.toString()) : null);
+
+        if (newReqId != null && newReqId.isNotEmpty) {
+          _currentVerificationId = newReqId;
+        }
+
+        Helpers.showSuccessSnackBar(context, 'OTP resent');
+        _clearOtp();
+        _focusNodes.first.requestFocus();
+      }
     } on FirebaseAuthException catch (e) {
       Helpers.showErrorSnackBar(context, e.message ?? 'Failed to resend OTP');
     } catch (e) {

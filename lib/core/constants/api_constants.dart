@@ -1,7 +1,9 @@
 // lib/core/constants/api_constants.dart
+import 'package:flutter_dotenv/flutter_dotenv.dart';
+
 class ApiConstants {
   // Google Maps API Key
-  static const String googleMapsApiKey = 'AIzaSyAfSGMQ--gVkP311M0EIAOJb-Bf_Dkmmh8';
+  static String googleMapsApiKey = dotenv.env['GOOGLE_API_KEY'] ?? '';
 
   static const String cloudinaryCloudName = 'drqjgrbph';
   static const String cloudinaryUploadPreset = 'milkman';
