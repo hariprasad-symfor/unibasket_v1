@@ -1,4 +1,4 @@
-# 🥛 Milkman App
+#  Unibasket App
 
 A modern Flutter application that connects **customers** with **local vendors** for daily essentials like milk, groceries, and more.  
 Designed to make subscriptions, deliveries, and vendor management simple and seamless.
